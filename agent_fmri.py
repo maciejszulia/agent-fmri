@@ -20,6 +20,7 @@ import html
 import json
 import os
 import re
+import shlex
 import sys
 import threading
 import time
@@ -80,7 +81,7 @@ RULES = (
     (9, "tool_use", ("Edit", "Write"), "file_path", ("/dziennik/",), 5),
     (10, "tool_use", ("Edit", "Write"), "file_path", ("silverbullet/space",), 7),
     (11, "tool_use", ("Edit", "Write", "NotebookEdit"), None, None, 18),
-    # ponytail: plain substrings ("test" also hits "latest", "gh " hits "high "); tokenise with shlex if it misleads
+    # rules 12-14 compare whole words of the command (shlex), see command_hits: "test" no longer hits "latest"
     (12, "tool_use", ("Bash",), "command", ("git push", "gh ", "glab ", "curl", "ssh"), 14),
     (13, "tool_use", ("Bash",), "command", ("selftest", "pytest", "test", "pklint", "lint"), 10),
     (14, "tool_use", ("Bash",), "command", ("ntfy",), 11),
@@ -93,6 +94,21 @@ SEMI = (0.42, 0.56, 1.0)
 SHIFT = 0.48
 
 
+def command_hits(command, needles):
+    """A one-word needle matches a word of the command or a part of a word split at / . = -;
+    a needle of several words matches consecutive words. Words come from shlex."""
+    try:
+        words = shlex.split(command)
+    except ValueError:                        # an unclosed quote: a plain split is close enough
+        words = command.split()
+    parts = {p for w in words for p in re.split(r"[/.=-]", w) if p}
+    for needle in needles:
+        n = needle.split()
+        if (len(n) == 1 and n[0] in parts) or (len(n) > 1 and any(words[i:i + len(n)] == n for i in range(len(words)))):
+            return True
+    return False
+
+
 def classify(kind, tool="", args=None):
     """Return (rule, region) of the first matching rule, or (None, None). args is read here only."""
     args = args if isinstance(args, dict) else {}
@@ -101,7 +117,9 @@ def classify(kind, tool="", args=None):
             continue
         if needles:
             value = args.get(field)
-            if not (isinstance(value, str) and any(s in value for s in needles)):
+            if not isinstance(value, str):
+                continue
+            if not (command_hits(value, needles) if field == "command" else any(s in value for s in needles)):
                 continue
         return rule, region
     return None, None
@@ -234,6 +252,7 @@ class Collector:
         self.offsets = {}         # transcript path -> offset of the next unread byte
         self.cache = {}           # session file path -> last parsed content
         self.descriptions = {}    # subagent transcript path -> description
+        self.finished = set()     # subagent transcript paths whose meta says "finished"
         self.models = {}          # session id -> newest model seen
         self.left = {r: Activation() for r in REGIONS}
         self.right = {r: Activation() for r in REGIONS}
@@ -265,14 +284,19 @@ class Collector:
                 for obj in read_new(path, self.offsets):
                     self.models[sid] = entry_model(obj) or self.models.get(sid, "")
                     batch += entry_events(obj, name, now)
-            subagents = glob.glob(os.path.join(projects, "*", sid, "subagents", "agent-*.jsonl"))
+            subagents, active = glob.glob(os.path.join(projects, "*", sid, "subagents", "agent-*.jsonl")), 0
             for path in subagents:
                 for obj in read_new(path, self.offsets):
                     batch += entry_events(obj, self.description(path), now)
+                if path not in self.finished:
+                    if (load_json(path[: -len(".jsonl")] + ".meta.json") or {}).get("finished"):
+                        self.finished.add(path)
+                    else:
+                        active += 1
             status = s.get("status") if s.get("status") in ("busy", "idle") else "?"
             sessions.append(((status != "busy", -num(s.get("updatedAt"))),
                              {"name": name, "model": self.models.get(sid, ""), "status": status,
-                              "subagents": len(subagents)}))
+                              "subagents": active}))
         sessions = [row for _, row in sorted(sessions, key=lambda pair: pair[0])]
         rl = load_json(os.path.join(self.root, "rate_limits.json")) or {}
         limits = {}
@@ -345,7 +369,7 @@ def collect_forever(collector):
 
 
 def render_svg():
-    R, W, H = 215.0, 480, 648
+    R, W, H = 215.0, 480, 680
     x0, y0 = W / 2, 292.0
     e = html.escape
 
@@ -359,7 +383,9 @@ def render_svg():
            '<defs><filter id="blur" x="-50%" y="-50%" width="200%" height="200%">'
            '<feGaussianBlur stdDeviation="5"/></filter><linearGradient id="hot">'
            '<stop offset="0" stop-color="#000"/><stop offset=".333" stop-color="#f00"/>'
-           '<stop offset=".667" stop-color="#ff0"/><stop offset="1" stop-color="#fff"/></linearGradient></defs>',
+           '<stop offset=".667" stop-color="#ff0"/><stop offset="1" stop-color="#fff"/></linearGradient>'
+           '<linearGradient id="cool"><stop offset="0" stop-color="#000"/><stop offset=".5" stop-color="#06f"/>'
+           '<stop offset="1" stop-color="#0ff"/></linearGradient></defs>',
            f'<ellipse {at(0, 0)} rx="{1.04 * R:.1f}" ry="{1.22 * R:.1f}" fill="#080b12" stroke="#1c2433" stroke-width="1.5"/>']
     for sign in (-1, 1):
         out.append(f'<ellipse {at(sign * SHIFT, 0)} rx="{SEMI[0] * R:.1f}" ry="{SEMI[2] * R:.1f}" '
@@ -389,9 +415,12 @@ def render_svg():
             f'<text x="24" y="{ly + 26:.1f}">0</text>',
             f'<text x="184" y="{ly + 26:.1f}" text-anchor="end">≥ {f"{FULL_SCALE:g}".replace(".", ",")}</text>',
             f'<text x="200" y="{ly + 9:.1f}">aktywacja regionu, półokres {f"{HALF_LIFE:g}".replace(".", ",")} s</text>',
-            f'<text x="200" y="{ly + 26:.1f}">pień mózgu, podwzgórze: od 0 do 1</text>',
-            f'<circle cx="205" cy="{ly + 39:.1f}" r="5" fill="#121823" stroke="#3a4456" stroke-dasharray="2 2"/>',
-            f'<text x="216" y="{ly + 43:.1f}">brak reguły</text>', "</svg>"]
+            f'<rect x="24" y="{ly + 36:.1f}" width="160" height="10" fill="url(#cool)" stroke="#2a3446"/>',
+            f'<text x="24" y="{ly + 62:.1f}">0</text>',
+            f'<text x="184" y="{ly + 62:.1f}" text-anchor="end">1</text>',
+            f'<text x="200" y="{ly + 45:.1f}">pień mózgu, podwzgórze: stan od 0 do 1</text>',
+            f'<circle cx="205" cy="{ly + 75:.1f}" r="5" fill="#121823" stroke="#3a4456" stroke-dasharray="2 2"/>',
+            f'<text x="216" y="{ly + 79:.1f}">brak reguły</text>', "</svg>"]
     return "\n".join(out)
 
 
@@ -505,9 +534,13 @@ function hot(t) {
   const c = x => Math.round(255 * Math.max(0, Math.min(1, x)));
   return `rgb(${c(3 * t)},${c(3 * t - 1)},${c(3 * t - 2)})`;
 }
-function paint(id, t) {
+function cool(t) {
+  const c = x => Math.round(255 * Math.max(0, Math.min(1, x)));
+  return `rgb(0,${c(2 * t - 0.6)},${c(2 * t)})`;
+}
+function paint(id, t, pal = hot) {
   const el = $(id);
-  el.style.fill = hot(t);
+  el.style.fill = pal(t);
   el.style.fillOpacity = Math.min(1, 3 * Math.max(0, t)).toFixed(3);
 }
 function text(tag, value, cls) {
@@ -529,18 +562,19 @@ function render(s) {
   for (const r of s.regions) {
     names[r.id] = r.name;
     if (!r.scale) continue;
+    const pal = r.kind === 'busy' || r.kind === 'limit' ? cool : hot;   // state, not event activation
     let swatch = r.value / r.scale;
     if (r.kind === 'paired') {
       paint(`b${r.id}L`, r.left / r.scale);
       paint(`b${r.id}R`, r.right / r.scale);
       swatch = Math.max(r.left, r.right) / r.scale;
-    } else paint(`b${r.id}`, r.value / r.scale);
+    } else paint(`b${r.id}`, r.value / r.scale, pal);
     if (r.kind === 'paired' || r.kind === 'midline') {
       $(`l${r.id}`).textContent = dec(r.left);
       $(`r${r.id}`).textContent = dec(r.right);
     }
     $(`v${r.id}`).textContent = dec(r.value);
-    $(`sw${r.id}`).style.background = hot(swatch);
+    $(`sw${r.id}`).style.background = pal(swatch);
     $(`row${r.id}`).classList.toggle('top', r.id === s.top);
   }
   limit('l5', s.limits.five_hour, s.limits.five_hour_resets_at);
@@ -700,6 +734,32 @@ def selftest():
     assert [o["type"] for o in objs] == ["user", "assistant"] and used == len(data) - len(b'{"part'), (objs, used)
     assert parse_line(b"[" * 100000) is None
     assert read_new("/nonexistent/agent-fmri/a.jsonl", {}) == []
+
+    for cmd, rule in (("pip install latest", 15), ("echo high quality", 15), ("cd /x && git push origin main", 12),
+                      ("python3 -m src.pklint a.md", 13), ("/x/.local/bin/ntfy-push alarm", 14), ("echo 'open", 15)):
+        got = classify("tool_use", "Bash", {"command": cmd})
+        assert got[0] == rule, (cmd, got)          # rules 12-14 match whole words of the command, not substrings
+
+    import tempfile
+    with tempfile.TemporaryDirectory() as root:
+        sid = "00000000-0000-0000-0000-000000000000"
+        sub = os.path.join(root, "projects", "p", sid, "subagents")
+        os.makedirs(sub)
+        os.makedirs(os.path.join(root, "sessions"))
+        open(os.path.join(root, "projects", "p", sid + ".jsonl"), "w").close()
+        with open(os.path.join(root, "sessions", "1.json"), "w") as fh:
+            json.dump({"pid": 1, "sessionId": sid, "name": "s", "status": "busy"}, fh)
+        for name, meta in (("a", {"description": "done", "finished": True}), ("b", {"description": "running"})):
+            open(os.path.join(sub, f"agent-{name}.jsonl"), "w").close()
+            with open(os.path.join(sub, f"agent-{name}.meta.json"), "w") as fh:
+                json.dump(meta, fh)
+        c2 = Collector(root=root)
+        c2.poll(now)
+        got = [s["subagents"] for s in c2.snapshot(now)["sessions"]]
+        assert got == [1], got                      # a subagent with "finished" in its meta is not counted
+
+    svg, page = render_svg(), build_page().decode("utf-8")
+    assert 'id="cool"' in svg and "r.kind === 'busy' || r.kind === 'limit'" in page   # state regions: own colours
 
 
 def main():
