@@ -29,7 +29,7 @@ Opcja `--port` zmienia port serwera. Opcja `--host` zmienia adres serwera. Domy�
 
 Jeżeli adres serwera jest inny niż `127.0.0.1`, `localhost` albo `::1`, to program wypisuje ostrzeżenie. Każdy klient z dostępem do portu widzi nazwy sesji i nazwy narzędzi.
 
-Wersja sprawdzona: Python 3.14, system Linux.
+Wersja sprawdzona: Python w wersji 3.14, system Linux.
 
 ## Strona
 
@@ -41,7 +41,7 @@ Strona pokazuje 5 elementów:
 - 15 najnowszych zdarzeń: godzina lokalna, sesja, model, narzędzie, region;
 - tabela sesji oraz 2 paski limitu: 5 h i 7 d.
 
-Każdy region to plama w skali kolorów „hot”: czarny, czerwony, żółty, biały. Każda struktura linii środkowej to 1 plama: pień mózgu, podwzgórze, wzgórze, ciało modzelowate.
+Każdy region zdarzeń to plama w skali kolorów „hot”: czarny, czerwony, żółty, biały. Pień mózgu i podwzgórze mają osobną skalę: czarny, niebieski, cyjan. Każda struktura linii środkowej to 1 plama: pień mózgu, podwzgórze, wzgórze, ciało modzelowate.
 
 ## Dane wejściowe
 
@@ -52,7 +52,7 @@ Program tylko czyta pliki z tabeli.
 | `~/.claude/sessions/*.json` | `name`, `pid`, `sessionId`, `status`, `updatedAt` |
 | `~/.claude/projects/*/<sessionId>.jsonl` | `type`, `timestamp`, `isMeta`, `message.model`, `message.content` |
 | `~/.claude/projects/*/<sessionId>/subagents/agent-*.jsonl` | pola z wiersza 2 |
-| `~/.claude/projects/*/<sessionId>/subagents/agent-*.meta.json` | `description` |
+| `~/.claude/projects/*/<sessionId>/subagents/agent-*.meta.json` | `description`, `finished` |
 | `~/.claude/rate_limits.json` | `five_hour` i `seven_day`: `used_percentage`, `resets_at` |
 
 Kolektor czyta co 1 s tylko linie, które przybyły od poprzedniego odczytu. Przy starcie kolektor pomija zdarzenia starsze niż 120 s. Przy starcie kolektor czyta co najwyżej 4 MiB z końca każdego transkryptu.
@@ -81,9 +81,9 @@ Kolektor przypisuje zdarzenie do regionu według pierwszej pasującej reguły. N
 | 9 | narzędzie `Edit` albo `Write`; ścieżka zawiera `/dziennik/` | hipokamp (5) |
 | 10 | narzędzie `Edit` albo `Write`; ścieżka zawiera `silverbullet/space` | kora nowa (7) |
 | 11 | narzędzie `Edit`, `Write` albo `NotebookEdit` z inną ścieżką | kora ruchowa (18) |
-| 12 | narzędzie `Bash`; komenda zawiera `git push`, `gh `, `glab `, `curl` lub `ssh` | ciało modzelowate (14) |
-| 13 | narzędzie `Bash`; komenda zawiera `selftest`, `pytest`, `test`, `pklint` lub `lint` | móżdżek (10) |
-| 14 | narzędzie `Bash`; komenda zawiera `ntfy` | ciało migdałowate (11) |
+| 12 | narzędzie `Bash`; komenda zawiera słowa `git push`, `gh`, `glab`, `curl` lub `ssh` | ciało modzelowate (14) |
+| 13 | narzędzie `Bash`; komenda zawiera słowo `selftest`, `pytest`, `test`, `pklint` lub `lint` | móżdżek (10) |
+| 14 | narzędzie `Bash`; komenda zawiera słowo `ntfy` | ciało migdałowate (11) |
 | 15 | narzędzie `Bash` z inną komendą oraz każde inne narzędzie | kora ruchowa (18) |
 
 Region 2 i region 1 dostają sygnał stały w skali od 0 do 1 włącznie:

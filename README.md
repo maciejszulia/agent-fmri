@@ -27,7 +27,8 @@ warning, because every client that reaches the port sees session names and tool 
   Midline structures (brainstem, hypothalamus, thalamus, corpus callosum) are one blob each.
 - Region table: every activation as a number (L, R, total).
 - The 15 newest events (local time, session, model, tool, region), the session table (name, model,
-  busy or idle, number of subagents) and the 5-hour and 7-day usage bars.
+  busy or idle, number of running subagents) and the 5-hour and 7-day usage bars. A subagent whose meta file
+  has `finished` is not counted.
 
 ## Inputs (read only)
 
@@ -36,7 +37,7 @@ warning, because every client that reaches the port sees session names and tool 
 | `~/.claude/sessions/*.json` | `name`, `pid`, `sessionId`, `status`, `updatedAt` (the `*.key` files are never read) |
 | `~/.claude/projects/*/<sessionId>.jsonl` | `type`, `timestamp`, `isMeta`, `message.model`, `message.content` |
 | `~/.claude/projects/*/<sessionId>/subagents/agent-*.jsonl` | same as above |
-| `~/.claude/projects/*/<sessionId>/subagents/agent-*.meta.json` | `description` |
+| `~/.claude/projects/*/<sessionId>/subagents/agent-*.meta.json` | `description`, `finished` |
 | `~/.claude/rate_limits.json` | `five_hour` and `seven_day`: `used_percentage`, `resets_at` |
 
 The collector reads only the lines appended since the previous second. On start it skips events older
@@ -63,13 +64,14 @@ Each `thinking`, `text` or `tool_use` block of an assistant entry is 1 event; a 
 | 9 | `Edit` or `Write` on a path containing `/dziennik/` | hippocampus (5) |
 | 10 | `Edit` or `Write` on a path containing `silverbullet/space` | neocortex, kora nowa (7) |
 | 11 | `Edit`, `Write`, `NotebookEdit` on any other path | motor cortex, kora ruchowa (18) |
-| 12 | `Bash` command containing `git push`, `gh `, `glab `, `curl` or `ssh` | corpus callosum (14) |
-| 13 | `Bash` command containing `selftest`, `pytest`, `test`, `pklint` or `lint` | cerebellum, móżdżek (10) |
-| 14 | `Bash` command containing `ntfy` | amygdala, ciało migdałowate (11) |
+| 12 | `Bash` command with the words `git push`, `gh`, `glab`, `curl` or `ssh` | corpus callosum (14) |
+| 13 | `Bash` command with the word `selftest`, `pytest`, `test`, `pklint` or `lint` | cerebellum, móżdżek (10) |
+| 14 | `Bash` command with the word `ntfy` | amygdala, ciało migdałowate (11) |
 | 15 | any other `Bash` command and any other tool | motor cortex (18) |
 
 Two regions carry a steady signal from 0 to 1 instead of events: the hypothalamus (2) shows the 5-hour usage
-limit and the brainstem (1) shows the share of sessions that are busy. Sleep (6), reward (12), blood-brain
+limit and the brainstem (1) shows the share of sessions that are busy. Both are drawn on a blue scale of their
+own, so a state never looks like event activation. Sleep (6), reward (12), blood-brain
 barrier (15) and glymphatic system (17) have no rule yet and are drawn as dark dashed blobs.
 
 ## Hemispheres and decay
